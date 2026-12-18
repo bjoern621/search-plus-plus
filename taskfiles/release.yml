@@ -7,20 +7,23 @@ vars:
   # The prefix in front of every version tag: "v" for v1.2.3, unset or "" for 1.2.3.
   # It takes no default, since `default` would replace an empty prefix as well.
   TAG_PREFIX: "{{.TAG_PREFIX}}"
+  # semver bumps by the changelog's kinds or PART. calver names each release after its month: 2026.12.0, then 2026.12.1.
+  SCHEME: '{{.SCHEME | default "semver"}}'
   # github creates a GitHub release on the tag. tag pushes the tag alone, for a forge whose CI publishes from it.
-  FORGE: '{{.FORGE | default "github"}}'
+  # Unset, it takes github for an origin on github.com and tag elsewhere.
+  FORGE: "{{.FORGE}}"
   # push tags and pushes from here. merge-request opens a merge request with the release commit. CI publishes it.
   VIA: '{{.VIA | default "push"}}'
   BRANCH: '{{.BRANCH | default "main"}}'
-  # A changelog whose pending entries pick the bump and fill the release text.
+  # A changelog whose pending entries pick the bump and fill the release text. Unset, CHANGELOG.md where it exists. none for no changelog.
   CHANGELOG: "{{.CHANGELOG}}"
-  # A directory of changelog fragments, one Markdown file per merge request, that a release gathers into CHANGELOG.
+  # A directory of changelog fragments, one Markdown file per merge request, that a release gathers into CHANGELOG. Unset, changelog.d where it exists. none for no fragments.
   FRAGMENTS: "{{.FRAGMENTS}}"
   # A shell command run after the changelog cut, with TAG and VERSION set. The release commit takes what it changes.
   PREPARE: "{{.PREPARE}}"
   # true waits for CI on the release branch before releasing and follows CI on the tag after a push.
   CI: '{{.CI | default "false"}}'
-  # major, minor or patch in place of the bump that the changelog picks. minor without a changelog.
+  # Under semver, major, minor or patch in place of the bump that the changelog picks. minor without a changelog.
   PART: "{{.PART}}"
   VERSION: "{{.VERSION}}"
   NOTES: "{{.NOTES}}"
@@ -30,6 +33,7 @@ tasks:
     desc: Print the published version and the one that a release would create
     env: &settings
       TAG_PREFIX: "{{.TAG_PREFIX}}"
+      SCHEME: "{{.SCHEME}}"
       FORGE: "{{.FORGE}}"
       VIA: "{{.VIA}}"
       BRANCH: "{{.BRANCH}}"
@@ -53,7 +57,7 @@ tasks:
     silent: true
 
   release:
-    desc: Release the next version from the release branch. VERSION=<tag> names it. PART=major, minor or patch picks the bump. NOTES=<file> holds the GitHub release text. --yes skips the question.
+    desc: Release the next version from the release branch. VERSION=<tag> names it. PART=major, minor or patch picks the semantic version bump. NOTES=<file> holds the GitHub release text. --yes skips the question.
     interactive: true
     env: *settings
     cmds:

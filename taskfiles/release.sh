@@ -1,24 +1,37 @@
 #!/usr/bin/env bash
-# Releases the next semantic version from the release branch (README.md).
+# Releases the next version from the release branch (README.md).
 # release.yml passes the settings through the environment.
 # A step cut short runs again from the top: every step leaves a state already reached as it is.
 set -euo pipefail
 shopt -s inherit_errexit
 
+on_github() { [[ $(git remote get-url origin) == *github.com[:/]* ]]; }
+
+# Prints the setting. An empty one takes the default path where that path exists. "none" takes nothing.
+setting_or_found() {
+  local setting=$1 default=$2
+  case $setting in
+    none) ;;
+    "") [[ ! -e $default ]] || echo "$default" ;;
+    *) echo "$setting" ;;
+  esac
+}
+
 TAG_PREFIX=${TAG_PREFIX-}
-FORGE=${FORGE:-github}
+SCHEME=${SCHEME:-semver}
+FORGE=${FORGE:-$(on_github && echo github || echo tag)}
 VIA=${VIA:-push}
 BRANCH=${BRANCH:-main}
 PART=${PART:-}
 VERSION=${VERSION:-}
 NOTES=${NOTES:-}
-CHANGELOG=${CHANGELOG:-}
-FRAGMENTS=${FRAGMENTS:-}
+CHANGELOG=$(setting_or_found "${CHANGELOG:-}" CHANGELOG.md)
+FRAGMENTS=$(setting_or_found "${FRAGMENTS:-}" changelog.d)
 PREPARE=${PREPARE:-}
 CI=${CI:-false}
 YES=${YES:-false}
 
-semver="^${TAG_PREFIX}[0-9]+[.][0-9]+[.][0-9]+$"
+version_re="^${TAG_PREFIX}[0-9]+[.][0-9]+[.][0-9]+$"
 # The heading kinds that a changelog section may group its entries under, in the order that a cut writes them.
 kinds=(Added Changed Deprecated Removed Fixed Security)
 kinds_re="^($(IFS='|' && echo "${kinds[*]}"))$"
@@ -39,14 +52,12 @@ gh() { tool gh "$@"; }
 glab() { tool glab "$@"; }
 jq() { tool jq "$@"; }
 
-on_github() { [[ $(git remote get-url origin) == *github.com[:/]* ]]; }
-
 # Prints "<commit> <tag>" per version tag on origin.
 # A local tag counts for nothing: a clone missing a tag would offer that tag again.
 remote_tags() {
   git ls-remote --tags origin |
     sed -E 's#\^\{\}$##; s#refs/tags/##' |
-    awk -v re="$semver" '$2 ~ re { print $1, $2 }'
+    awk -v re="$version_re" '$2 ~ re { print $1, $2 }'
 }
 
 newest() { awk '{ print $NF }' | sort -uV | tail -1; }
@@ -65,6 +76,20 @@ bump() {
     patch) echo "$TAG_PREFIX$major.$minor.$((patch + 1))" ;;
     *) die "PART takes major, minor or patch, not $2." ;;
   esac
+}
+
+# Prints the CalVer tag after current: the next micro within this month, YEAR.MONTH.0 in a month without a release.
+# The month goes unpadded, since Cargo and npm refuse a leading zero.
+calver_next() {
+  local version=${1#"$TAG_PREFIX"} month
+  month=$(date -u +%Y).$((10#$(date -u +%m)))
+  if [[ $version == "$month".* ]]; then
+    echo "$TAG_PREFIX$month.$((${version##*.} + 1))"
+  elif newer "$version" "$month.0"; then
+    die "The newest version $1 sorts past this month. Name the version with VERSION, then release."
+  else
+    echo "$TAG_PREFIX$month.0"
+  fi
 }
 
 # Prints keepachangelog for a changelog headed "## [Unreleased]", plain for one headed "## Unreleased".
@@ -118,13 +143,19 @@ changelog_pending() {
   fi
 }
 
+# Prints each kind that holds a pending entry. Fails when no entry waits.
+changelog_pending_kinds() {
+  local found
+  found=$(changelog_pending | awk '/^### / { kind = substr($0, 5); sub(/[ \t]+$/, "", kind); next } kind != "" && NF { print kind }' | sort -u)
+  [[ -n $found ]] || die "Nothing waits for a release in ${FRAGMENTS:-$CHANGELOG}."
+  echo "$found"
+}
+
 # Prints the part that the pending kinds bump, counting up from current.
 # A removal takes a major from 1.0.0 on, any kind besides Fixed or Security a minor, Fixed or Security alone a patch.
 changelog_part() {
-  local pending found major
-  pending=$(changelog_pending)
-  found=$(awk '/^### / { kind = substr($0, 5); sub(/[ \t]+$/, "", kind); next } kind != "" && NF { print kind }' <<<"$pending" | sort -u)
-  [[ -n $found ]] || die "Nothing waits for a release in ${FRAGMENTS:-$CHANGELOG}."
+  local found major
+  found=$(changelog_pending_kinds)
   major=${1#"$TAG_PREFIX"}
   major=${major%%.*}
   if grep -qx Removed <<<"$found" && ((${major:-0} >= 1)); then
@@ -138,7 +169,7 @@ changelog_part() {
 
 # Prints the tag of every version section, newest first: "## [1.2.3] - date" and "## v1.2.3 (date)" alike.
 changelog_versions() {
-  awk -v prefix="$TAG_PREFIX" -v re="$semver" '
+  awk -v prefix="$TAG_PREFIX" -v re="$version_re" '
     /^## \[[0-9]+\.[0-9]+\.[0-9]+\]/ { v = substr($2, 2); sub(/\].*$/, "", v); print prefix v; next }
     /^## / && $2 ~ re { print $2 }
   ' "$CHANGELOG"
@@ -220,9 +251,11 @@ current_version() {
 # or a changelog section cut but never tagged.
 next_tag() {
   local tags current tagged cut part
+  [[ $SCHEME == semver || $SCHEME == calver ]] || die "SCHEME takes semver or calver, not $SCHEME."
+  [[ $SCHEME == semver || -z $PART ]] || die "PART picks a semantic version bump. CalVer takes its version from the month."
   tags=$(remote_tags)
   if [[ -n $VERSION ]]; then
-    [[ $VERSION =~ $semver ]] || die "VERSION takes ${TAG_PREFIX}X.Y.Z, not $VERSION."
+    [[ $VERSION =~ $version_re ]] || die "VERSION takes ${TAG_PREFIX}X.Y.Z, not $VERSION."
     echo "$VERSION"
     return
   fi
@@ -242,6 +275,11 @@ next_tag() {
     fi
   fi
   current=$(current_version "$tags")
+  if [[ $SCHEME == calver ]]; then
+    [[ -z $CHANGELOG ]] || changelog_pending_kinds >/dev/null
+    calver_next "$current"
+    return
+  fi
   part=${PART:-minor}
   [[ -n $PART || -z $CHANGELOG ]] || part=$(changelog_part "$current")
   bump "$current" "$part"

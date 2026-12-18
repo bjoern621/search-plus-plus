@@ -8,9 +8,7 @@ includes:
         flatten: true
         vars:
             TAG_PREFIX: v
-            FORGE: github
             BRANCH: main
-            CHANGELOG: CHANGELOG.md
             # vsce publishes the version in package.json. The SBOM names it as well.
             PREPARE: npm version "$VERSION" --no-git-tag-version --allow-same-version && npm run sbom
             CI: true
