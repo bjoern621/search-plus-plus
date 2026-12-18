@@ -238,6 +238,10 @@ changelog_cut() {
   if [[ -n $FRAGMENTS ]]; then
     # shellcheck disable=SC2046 # Fragment names come from find and hold no spaces.
     git rm --quiet $(fragment_files)
+    # The empty directory keeps a file, since FRAGMENTS unset finds fragments by the directory alone.
+    mkdir -p "$FRAGMENTS"
+    touch "$FRAGMENTS/.gitkeep"
+    git add "$FRAGMENTS/.gitkeep"
   fi
 }
 
@@ -402,7 +406,8 @@ commit_release() {
   git diff --cached --quiet || git commit --quiet -m "Release $tag"
 }
 
-# Tags HEAD, pushes the commit and the tag together and publishes the release.
+# Tags HEAD and publishes the release.
+# The push carries HEAD beside the tag when the release branch on origin lacks HEAD.
 release_by_push() {
   local tag=$1
   if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
